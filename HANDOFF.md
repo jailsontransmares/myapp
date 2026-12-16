@@ -1,44 +1,45 @@
-# Meu treino: handoff para o Codex
+# Meu treino: handoff
 
 App pessoal de musculação, em português do Brasil. O usuário monta a ficha por dia da semana, registra cada série e acompanha a evolução das cargas.
 
 ## Estado atual
 
-- Funciona como uma página única: `index.html`, com HTML, CSS e JavaScript puro, sem dependências nem build.
-- A versão em uso é um artefato privado do Claude. Ela grava em `window.claude.use("db")`, uma API que **só existe dentro do Claude**.
-- Este pacote inclui `claude-shim.js`, que imita essa API com `localStorage` para o app rodar localmente.
-- **Principal pendência:** trocar o shim por backend e login reais. Sem isso, os dados ficam presos a um navegador.
-- Os treinos já registrados no artefato não estão neste pacote. Ele leva apenas a ficha inicial.
+- Página única em HTML, CSS e JavaScript puro, sem dependências nem build.
+- Os dados ficam no `localStorage` do navegador. Login, servidor e sincronização não existem nesta versão.
+- A ficha inicial (`ficha.json`) só é lida se a chave `mt-db` ainda não existe. Não limpe os dados para atualizar a interface.
 
 ## Arquivos
 
 | Arquivo | Conteúdo |
 |---|---|
-| `index.html` | App completo. Igual ao artefato, com uma linha a mais que carrega o shim |
-| `claude-shim.js` | Substituto local de `db` e `user`, só para desenvolvimento |
+| `index.html` | Marcação |
+| `style.css` | Todos os estilos: celular primeiro, desktop a partir de 900 px, temas claro e escuro |
+| `storage.js` | Leitura, gravação, backup e restauração. Ainda migra rascunhos antigos (chaves `meu-treino:`) |
+| `app.js` | Telas de treino, fichas e evolução, edição, séries, histórico, descanso e relógio |
+| `workout.js` | Cronômetro do treino, substituições, resumo, som, vibração e tela ligada. A duração exclui pausas |
+| `dashboard.js` | Início, perfil, calendário e indicadores. Recordes são aumentos da maior carga anterior; a meta semanal é a quantidade de dias da ficha |
 | `ficha.json` | Ficha inicial. Chave = dia da semana (0 = domingo, 1 = segunda) |
-| `tests/smoke.py` | Teste de fumaça com Playwright |
+| `tests/flow.cjs`, `tests/smoke.py` | Testes com Playwright |
 
 ## Como rodar
 
-```bash
-python3 -m http.server 8000     # abra http://localhost:8000
-python3 tests/smoke.py          # requer playwright e chromium
-```
+Abra `index.html` pelo Live Preview do VS Code, ou sirva a pasta por HTTP. Não abra por `file://`. Use sempre o mesmo navegador, protocolo, host e porta, porque cada endereço tem seu próprio armazenamento.
 
-Não abra por `file://`: o carregamento de `ficha.json` falha. Para voltar ao estado inicial, limpe os dados do site no navegador.
+Testes: `node tests/flow.cjs` (Playwright e Chrome) ou `python3 tests/smoke.py` (Playwright e Chromium). O Playwright não está instalado neste computador.
 
 ## Telas
 
 | Rota | O que faz |
 |---|---|
+| início (sem rota) | Treino do dia, semana e números dos últimos 30 dias |
 | `#treino` | Séries do dia com kg, repetições e conclusão; última marca; aviso de aumento de carga; descanso; cardio, esforço e observações |
 | `#ficha` | Adicionar, editar, reordenar e excluir exercícios nos sete dias, com desfazer na exclusão |
-| `#evolucao` | Gráfico por exercício, séries feitas por semana (8 semanas) e histórico com ver, abrir e excluir |
+| `#evolucao` | Gráfico por exercício, indicadores, calendário, séries por semana (8 semanas) e histórico com ver, abrir e excluir |
+| `#perfil` | Preferências, exportar e restaurar cópia em JSON |
 
 ## Dados
 
-Caminho base: `data/users/<id>/lists/`.
+Tudo fica no `localStorage`: a chave `mt-db` guarda ficha e sessões, com caminhos `data/users/local/lists/...`, e `mt-profile` guarda as preferências.
 
 **`plan/<dia>`**
 
@@ -61,40 +62,44 @@ Caminho base: `data/users/<id>/lists/`.
 
 ## Regras que devem ser mantidas
 
+- No treino, só o exercício atual abre sozinho. Os outros abrem com um toque no nome (`openEx`).
+
 1. **Preenchimento rápido:** marcar uma série vazia copia carga e repetições da última vez.
 2. **Última vez:** busca a sessão anterior mais recente com o mesmo `id` ou o mesmo nome, ignorando maiúsculas.
 3. **Aumentar a carga:** o aviso aparece quando a última sessão teve ao menos o número de séries atual, alguma com carga, e todas atingiram o topo da faixa. Não vale para exercícios por tempo.
 4. **Descanso:** começa ao marcar a série e usa horário de término, então não atrasa com a aba em segundo plano.
 5. **Ficha alterada:** exercícios sem registro seguem a ficha nova. Os já registrados são preservados. Treino concluído não muda.
 6. **Data local:** nunca usar `toISOString()` para a data do treino.
-7. **Gravação:** espera 500 ms, uma gravação por documento de cada vez. O rascunho local só é apagado após a confirmação, e as falhas temporárias são repetidas a cada 5 s.
+7. **Gravação:** espera 400 ms sem alterações e grava tudo de uma vez a partir da cópia em memória (`mem`). Grava também ao ocultar ou fechar a página. Se falhar, repete a cada 5 s.
 8. **Texto do usuário:** passar por `esc()` antes de entrar no HTML.
+9. **Resultados guardados:** `memo` é descartado em `put()` e `loadRecords()`. Quem alterar `plan` ou `sess` precisa chamar `put()` logo em seguida.
 
 ## Interface
 
-- Estética próxima do iOS: limpa, em verde, branco e cinza, com temas claro e escuro.
+- Estética de vidro do iOS: fundo com cor suave, superfícies translúcidas com desfoque, cantos arredondados e verde só em ações e progresso. Temas claro e escuro.
 - Prioridade para o celular, entrada rápida e poucos campos obrigatórios.
 - No máximo três cards por linha no desktop e dois no celular.
 - Sem ícones decorativos, emojis, contadores ou subtítulos redundantes.
-- Menu lateral recolhível sobre o conteúdo no celular e fixo no desktop. Modais centralizados.
+- Barra de navegação inferior no celular e menu lateral fixo no desktop. Modais centralizados.
 - Alvos de toque de 44 px, foco visível e respeito a `prefers-reduced-motion`.
 
 ## Limitações conhecidas
 
-- Sem internet, a página não abre. Com ela já aberta, o que for digitado fica guardado e é enviado depois.
-- Renomear um exercício separa o histórico dele no gráfico, que agrupa por nome.
+- Sem internet, a página não abre, porque ainda não há service worker.
+- Os dados ficam só em um navegador; a cópia em JSON é o único backup.
+- O gráfico agrupa pelo nome atual do exercício na ficha. Um exercício excluído e criado de novo com outro nome fica com o histórico separado.
 - Não há semana de descarga automática. O plano prevê cortar 30% a 40% das séries na semana 9.
-- Não há registro de peso e cintura, nem exportação de dados.
-- O histórico carrega até 600 sessões e lista as 60 mais recentes.
+- Não há registro de peso e cintura.
+- O histórico lista as 60 sessões mais recentes. O `localStorage` tem cerca de 5 MB, o que dá uns 4.000 treinos.
 - Testado em Chromium, com dados de exemplo. Falta testar em Safari e em aparelho real.
 
 ## Próximos passos sugeridos
 
-1. Definir onde o app será publicado e qual será o login.
-2. Criar o backend. Sugestão, ainda não aprovada pelo usuário: Supabase, com tabelas `plans` e `sessions`, e RLS limitando cada linha ao próprio `user_id`.
-3. Substituir o shim mantendo a mesma interface: `collection().orderBy().limit().onSnapshot()`, `doc().set()`, `doc().delete()` e `user.id()`. Assim as telas não mudam.
-4. Tornar o app instalável e utilizável sem internet (PWA).
-5. Avaliar, com o usuário: semana de descarga, peso e cintura, exportação.
+1. Tornar o app instalável e utilizável sem internet (PWA).
+2. Definir onde publicar e qual será o login.
+3. Criar o backend. Sugestão, ainda não aprovada pelo usuário: Supabase, com tabelas `plans` e `sessions`, e RLS limitando cada linha ao próprio `user_id`. A troca fica concentrada em `storage.js`.
+4. Avaliar, com o usuário: semana de descarga, peso e cintura.
+5. Remover a migração das chaves `meu-treino:` quando nenhum navegador tiver mais dados antigos.
 
 ## Critérios de aceite da migração
 
@@ -103,7 +108,3 @@ Caminho base: `data/users/<id>/lists/`.
 - Uma conta não lê nem altera dados de outra.
 - Uma série marcada sem internet, com o app aberto, é salva quando a conexão volta.
 - Nenhuma chave secreta vai para o código do navegador.
-
-## Prompt inicial
-
-> Leia `HANDOFF.md` e rode o app e o teste de fumaça. Depois, sem alterar o código, proponha um plano curto para trocar `claude-shim.js` por backend e login reais, mantendo as telas e as regras. Liste as decisões que dependem de mim e espere meu ok.
